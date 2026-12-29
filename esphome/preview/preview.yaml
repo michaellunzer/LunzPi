@@ -1,0 +1,66 @@
+# Renders the clock face on a PC, without the panel or Home Assistant.
+# Needs ESPHome and SDL2 (libsdl2-dev). From this folder:
+#   esphome run preview.yaml
+# It saves one BMP per scene under .esphome/snapshots/, then exits.
+
+esphome:
+  name: lunzpi-preview
+  includes:
+    - ../lunzpi_face.h
+  on_boot:
+    priority: -100
+    then:
+      - repeat:
+          count: 8
+          then:
+            - lambda: id(scene) = iteration;
+            - component.update: panel
+            - snapshot.take:
+                id: panel
+                filename: !lambda return "scene" + std::to_string(id(scene)) + ".bmp";
+      - lambda: exit(0);
+
+host:
+
+logger:
+
+globals:
+  - id: scene
+    type: int
+    initial_value: "0"
+
+font:
+  - file: ../fonts/5x7.bdf
+    id: time_font
+    glyphs: "0123456789:-"
+  - file: ../fonts/4x6.bdf
+    id: small_font
+    glyphs: "APM"
+
+display:
+  - platform: sdl
+    id: panel
+    headless: true
+    dimensions: {width: 32, height: 16}
+    update_interval: never
+    lambda: |-
+      static const char *const WEATHER[] = {"sunny", "partlycloudy", "rainy", "lightning",
+                                            "cloudy", "clear-night", "fog", "snowy"};
+      lunzpi::Face face;
+      face.time_valid = true;
+      face.hour = 7;
+      face.minute = 30;
+      face.weather = WEATHER[id(scene)];
+      face.volume = 0.4;
+      face.progress = 0.6;
+      face.blink = true;
+      switch (id(scene)) {
+        case 0: face.alarm_set = true; break;
+        case 1: face.hour = 12; face.minute = 58; break;
+        case 2: face.hour = 22; face.minute = 8; face.volume = 1; face.progress = 1; break;
+        case 3: face.ringing = true; break;
+        case 4: face.hour = 23; face.minute = 45; face.alarm_set = true; face.night = true; break;
+        case 5: face.hour = 0; face.minute = 0; face.volume = NAN; face.progress = NAN; break;
+        case 6: face.time_valid = false; break;
+      }
+      lunzpi::draw_face(it, id(time_font), id(small_font), face);

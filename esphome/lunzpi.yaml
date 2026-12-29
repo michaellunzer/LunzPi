@@ -1,0 +1,384 @@
+# LunzPi on an Adafruit Matrix Portal S3. Setup steps are in README.md.
+
+substitutions:
+  # Change these to match your Home Assistant.
+  media_player: media_player.bedroom_speaker
+  weather: weather.home
+  playlist: spotify:playlist:53WupSpTZzYgLhG5wYPZ6t
+  timezone: America/Los_Angeles
+
+  alarm_volume: "0.4"        # speaker volume when the alarm starts, 0-1
+  snooze_time: 9min
+  buzzer_delay: 2min         # how long music plays before the buzzer joins in
+  day_brightness: "128"      # 0-255
+  night_brightness: "20"
+
+esphome:
+  name: lunzpi
+  friendly_name: LunzPi
+  includes:
+    - lunzpi_face.h
+
+esp32:
+  board: adafruit_matrixportal_esp32s3
+  framework:
+    type: esp-idf
+
+logger:
+
+# reboot_timeout is off for Wi-Fi and the API: the default restarts the board
+# after 15 minutes offline, which would lose the time and miss the alarm.
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+  reboot_timeout: 0s
+  ap:
+    ssid: LunzPi Setup
+    password: !secret fallback_password
+
+captive_portal:
+
+api:
+  encryption:
+    key: !secret lunzpi_api_key
+  reboot_timeout: 0s
+
+ota:
+  - platform: esphome
+    encryption:   # uses the API key above
+
+time:
+  - platform: homeassistant
+    id: ha_time
+    timezone: ${timezone}
+  # Keeps the clock right when Home Assistant is down but the internet is up.
+  - platform: sntp
+    timezone: ${timezone}
+
+globals:
+  - id: ringing
+    type: bool
+    initial_value: "false"
+  - id: snoozing
+    type: bool
+    initial_value: "false"
+
+# ---------------------------------------------------------------- settings
+
+switch:
+  - platform: template
+    id: alarm_enabled
+    name: Alarm
+    icon: mdi:alarm
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_OFF
+    on_turn_off:
+      - script.execute: alarm_dismiss
+  - platform: template
+    id: alarm_weekdays_only
+    name: Alarm weekdays only
+    icon: mdi:calendar-week
+    entity_category: config
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_ON
+
+datetime:
+  - platform: template
+    id: alarm_time
+    type: time
+    time_id: ha_time
+    name: Alarm time
+    icon: mdi:alarm
+    optimistic: true
+    restore_value: true
+    initial_value: "07:30:00"
+    on_time:
+      - if:
+          condition:
+            and:
+              - switch.is_on: alarm_enabled
+              - lambda: |-
+                  int day = id(ha_time).now().day_of_week;  // 1 = Sunday
+                  return !id(alarm_weekdays_only).state || (day >= 2 && day <= 6);
+          then:
+            - script.execute: alarm_ring
+  - platform: template
+    id: night_start
+    type: time
+    time_id: ha_time
+    name: Night mode start
+    entity_category: config
+    optimistic: true
+    restore_value: true
+    initial_value: "22:00:00"
+  - platform: template
+    id: night_end
+    type: time
+    time_id: ha_time
+    name: Night mode end
+    entity_category: config
+    optimistic: true
+    restore_value: true
+    initial_value: "07:00:00"
+
+# ------------------------------------------------------------------- alarm
+
+script:
+  - id: alarm_ring
+    mode: restart
+    then:
+      - script.stop: alarm_snooze
+      - globals.set: {id: ringing, value: "true"}
+      - globals.set: {id: snoozing, value: "false"}
+      - if:
+          condition:
+            api.connected:
+              state_subscription_only: true
+          then:
+            - homeassistant.action:
+                action: media_player.volume_set
+                data:
+                  entity_id: ${media_player}
+                  volume_level: ${alarm_volume}
+            - script.execute: play_playlist
+            - delay: ${buzzer_delay}
+      # Reached after buzzer_delay, or at once when Home Assistant is offline.
+      # Gives up after about 30 minutes.
+      - repeat:
+          count: 900
+          then:
+            - rtttl.play: "alarm:d=16,o=6,b=180:c,p,c,p,c"
+            - delay: 2s
+      - globals.set: {id: ringing, value: "false"}
+
+  - id: alarm_snooze
+    mode: restart
+    then:
+      - script.stop: alarm_ring
+      - rtttl.stop:
+      - globals.set: {id: ringing, value: "false"}
+      - globals.set: {id: snoozing, value: "true"}
+      - homeassistant.action:
+          action: media_player.media_pause
+          data:
+            entity_id: ${media_player}
+      - delay: ${snooze_time}
+      - script.execute: alarm_ring
+
+  # Stops the alarm and buzzer. Music that is already playing carries on.
+  - id: alarm_dismiss
+    then:
+      - script.stop: alarm_ring
+      - script.stop: alarm_snooze
+      - rtttl.stop:
+      - globals.set: {id: ringing, value: "false"}
+      - globals.set: {id: snoozing, value: "false"}
+
+  - id: play_playlist
+    then:
+      - homeassistant.action:
+          action: media_player.play_media
+          data:
+            entity_id: ${media_player}
+            media_content_type: playlist
+            media_content_id: ${playlist}
+
+  # Play pad: dismiss the alarm, else pause/resume, else start the playlist.
+  - id: play_pressed
+    then:
+      - if:
+          condition:
+            lambda: return id(ringing) || id(snoozing);
+          then:
+            - script.execute: alarm_dismiss
+          else:
+            - if:
+                condition:
+                  lambda: |-
+                    return id(player_state).state == "playing" || id(player_state).state == "paused";
+                then:
+                  - homeassistant.action:
+                      action: media_player.media_play_pause
+                      data:
+                        entity_id: ${media_player}
+                else:
+                  - script.execute: play_playlist
+
+  # Every other pad snoozes while the alarm rings, else does its own job.
+  - id: pad_pressed
+    parameters:
+      action: string
+    then:
+      - if:
+          condition:
+            lambda: return id(ringing);
+          then:
+            - script.execute: alarm_snooze
+          else:
+            - homeassistant.action:
+                action: !lambda return action;
+                data:
+                  entity_id: ${media_player}
+
+# Passive buzzer between A2 (GPIO9) and GND.
+output:
+  - platform: ledc
+    id: buzzer_output
+    pin: GPIO9
+
+rtttl:
+  id: buzzer
+  output: buzzer_output
+
+# -------------------------------------------------------- pads and buttons
+
+i2c:
+  sda: GPIO16   # STEMMA QT connector
+  scl: GPIO17
+
+mcp23017:
+  - id: pads
+    address: 0x20
+
+# Same MCP23017 pin numbers as 5pad_MCP.py.
+binary_sensor:
+  - platform: gpio
+    name: Pad previous
+    pin: {mcp23xxx: pads, number: 7, mode: {input: true, pullup: true}, inverted: true}
+    filters: [delayed_on: 20ms]
+    on_press:
+      - script.execute: {id: pad_pressed, action: media_player.media_previous_track}
+  - platform: gpio
+    name: Pad next
+    pin: {mcp23xxx: pads, number: 6, mode: {input: true, pullup: true}, inverted: true}
+    filters: [delayed_on: 20ms]
+    on_press:
+      - script.execute: {id: pad_pressed, action: media_player.media_next_track}
+  - platform: gpio
+    name: Pad play
+    pin: {mcp23xxx: pads, number: 5, mode: {input: true, pullup: true}, inverted: true}
+    filters: [delayed_on: 20ms]
+    on_press:
+      - script.execute: play_pressed
+  - platform: gpio
+    name: Pad volume down
+    pin: {mcp23xxx: pads, number: 4, mode: {input: true, pullup: true}, inverted: true}
+    filters: [delayed_on: 20ms]
+    on_press:
+      - script.execute: {id: pad_pressed, action: media_player.volume_down}
+  - platform: gpio
+    name: Pad volume up
+    pin: {mcp23xxx: pads, number: 3, mode: {input: true, pullup: true}, inverted: true}
+    filters: [delayed_on: 20ms]
+    on_press:
+      - script.execute: {id: pad_pressed, action: media_player.volume_up}
+
+  # The board's own buttons work before the pads are wired:
+  # UP = play or dismiss, DOWN = next track or snooze.
+  - platform: gpio
+    name: Button up
+    pin: {number: GPIO6, mode: {input: true, pullup: true}, inverted: true}
+    filters: [delayed_on: 20ms]
+    on_press:
+      - script.execute: play_pressed
+  - platform: gpio
+    name: Button down
+    pin: {number: GPIO7, mode: {input: true, pullup: true}, inverted: true}
+    filters: [delayed_on: 20ms]
+    on_press:
+      - script.execute: {id: pad_pressed, action: media_player.media_next_track}
+
+  - platform: template
+    name: Alarm ringing
+    icon: mdi:alarm-light
+    lambda: return id(ringing);
+
+# ------------------------------------------------- data from Home Assistant
+
+text_sensor:
+  - platform: homeassistant
+    id: weather_condition
+    entity_id: ${weather}
+  - platform: homeassistant
+    id: player_state
+    entity_id: ${media_player}
+  - platform: homeassistant
+    id: player_position_time
+    entity_id: ${media_player}
+    attribute: media_position_updated_at
+
+sensor:
+  - platform: homeassistant
+    id: player_volume
+    entity_id: ${media_player}
+    attribute: volume_level
+  - platform: homeassistant
+    id: player_position
+    entity_id: ${media_player}
+    attribute: media_position
+  - platform: homeassistant
+    id: player_duration
+    entity_id: ${media_player}
+    attribute: media_duration
+
+# ----------------------------------------------------------------- display
+
+font:
+  - file: fonts/5x7.bdf
+    id: time_font
+    glyphs: "0123456789:-"
+  - file: fonts/4x6.bdf
+    id: small_font
+    glyphs: "APM"
+
+display:
+  - platform: hub75
+    id: matrix
+    board: adafruit-matrix-portal-s3
+    panel_width: 32
+    panel_height: 16
+    brightness: ${day_brightness}
+    update_interval: 250ms
+    lambda: |-
+      auto now = id(ha_time).now();
+      lunzpi::Face face;
+      face.time_valid = now.is_valid();
+      face.hour = now.hour;
+      face.minute = now.minute;
+      face.blink = (millis() / 500) % 2;
+      face.ringing = id(ringing);
+      face.snoozing = id(snoozing);
+      face.alarm_set = id(alarm_enabled).state;
+
+      if (face.time_valid) {
+        int minutes = now.hour * 60 + now.minute;
+        int start = id(night_start).hour * 60 + id(night_start).minute;
+        int end = id(night_end).hour * 60 + id(night_end).minute;
+        face.night = start <= end ? (minutes >= start && minutes < end)
+                                  : (minutes >= start || minutes < end);
+      }
+
+      // Weather and music would be stale without Home Assistant, so hide them.
+      if (api::global_api_server->is_connected_with_state_subscription()) {
+        face.weather = id(weather_condition).state;
+        const std::string player = id(player_state).state;
+        if (player == "playing" || player == "paused") {
+          face.volume = id(player_volume).state;
+          float position = id(player_position).state;
+          // Home Assistant only sends the position when it jumps, so count on from there.
+          int64_t updated = lunzpi::parse_utc(id(player_position_time).state);
+          if (player == "playing" && updated > 0 && now.is_valid() && now.timestamp > updated)
+            position += now.timestamp - updated;
+          if (id(player_duration).state > 0)
+            face.progress = position / id(player_duration).state;
+        }
+      }
+
+      static int brightness = -1;
+      int wanted = face.night && !face.ringing ? ${night_brightness} : ${day_brightness};
+      if (wanted != brightness) {
+        id(matrix).set_brightness(wanted);
+        brightness = wanted;
+      }
+
+      lunzpi::draw_face(it, id(time_font), id(small_font), face);
