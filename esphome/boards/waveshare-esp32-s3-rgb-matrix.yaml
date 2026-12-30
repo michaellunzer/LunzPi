@@ -1,0 +1,25 @@
+# Waveshare ESP32-S3-RGB-Matrix. Pins match the WLED and Tronbyt firmware.
+# The board has 32 MB of flash; 16 MB is plenty and avoids an experimental setting.
+
+esp32:
+  variant: esp32s3
+  flash_size: 16MB
+  framework:
+    type: esp-idf
+
+display:
+  - id: !extend matrix
+    r1_pin: GPIO4
+    g1_pin: GPIO5
+    b1_pin: GPIO6
+    r2_pin: GPIO7
+    g2_pin: GPIO15
+    b2_pin: GPIO16
+    a_pin: GPIO18
+    b_pin: GPIO8
+    c_pin: {number: GPIO3, ignore_strapping_warning: true}
+    d_pin: GPIO42
+    e_pin: GPIO9
+    lat_pin: GPIO40
+    oe_pin: GPIO2
+    clk_pin: GPIO41

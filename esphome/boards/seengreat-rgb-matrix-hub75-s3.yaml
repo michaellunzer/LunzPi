@@ -1,0 +1,24 @@
+# Seengreat RGB Matrix HUB75 S3. Pins from https://seengreat.com/wiki/214
+
+esp32:
+  variant: esp32s3
+  flash_size: 16MB
+  framework:
+    type: esp-idf
+
+display:
+  - id: !extend matrix
+    r1_pin: GPIO5
+    g1_pin: GPIO4
+    b1_pin: GPIO6
+    r2_pin: GPIO15
+    g2_pin: GPIO7
+    b2_pin: GPIO17
+    a_pin: GPIO8
+    b_pin: GPIO18
+    c_pin: GPIO10
+    d_pin: GPIO9
+    e_pin: GPIO16
+    lat_pin: GPIO11
+    oe_pin: GPIO13
+    clk_pin: GPIO12

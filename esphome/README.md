@@ -1,42 +1,45 @@
 # LunzPi on ESPHome
 
-Runs the LunzPi clock on an Adafruit Matrix Portal S3 instead of a Raspberry Pi.
-Home Assistant supplies the weather and plays the music on another speaker.
+Runs the LunzPi clock on an ESP32-S3 matrix controller instead of a Raspberry Pi.
+Home Assistant supplies the weather and plays the alarm music on another speaker.
 
 ![Clock faces](preview/faces.png)
 
 ## Parts
 
-- Adafruit Matrix Portal S3, plugged into the 32x16 panel's HUB75 input
-- The existing 5 V panel supply
-- The existing MCP23017 and five pads, on the board's STEMMA QT connector (3.3 V, address 0x20)
-- A passive buzzer between A2 and GND, for the backup alarm
+- One controller board with a file in `boards/`: Waveshare ESP32-S3-RGB-Matrix, Seengreat RGB Matrix HUB75 S3, or Adafruit Matrix Portal S3
+- The existing 32x16 panel, its 16-pin ribbon cable and its 5 V supply
 
-Pad wiring is the same as in `5pad_MCP.py`: 7 previous, 6 next, 5 play, 4 volume down, 3 volume up.
+The panel stays in the case. The ribbon cable that goes to the Raspberry Pi goes to the controller's HUB75 connector instead.
 
 ## Setup
 
 1. Copy this folder into your ESPHome config folder.
 2. Copy `secrets.example.yaml` to `secrets.yaml` and fill it in. If you already have a `secrets.yaml`, add these entries to it.
-3. In `lunzpi.yaml`, set `media_player`, `weather` and `playlist` at the top.
+3. In `lunzpi.yaml`, set `media_player`, `weather` and `playlist` at the top, and pick your board under `packages`.
 4. Connect the board over USB and run `esphome run lunzpi.yaml`.
-5. Add the device in Home Assistant, then turn on **Allow the device to perform Home Assistant actions** in its ESPHome options. Without that, the pads and alarm music do nothing.
+5. Add the device in Home Assistant, then turn on **Allow the device to perform Home Assistant actions** in its ESPHome options. Without that, the alarm music does not start.
 
-If the panel shows scrambled rows or wrong colors, try the `scan_wiring` and `shift_driver` options of the
-[hub75 display](https://esphome.io/components/display/hub75/).
+## Alarm
 
-## Using it
+Set the alarm time, weekdays-only and night mode hours from Home Assistant. When the alarm goes off, the playlist
+starts and the time flashes for up to 30 minutes. **Snooze alarm** and **Dismiss alarm** are buttons in Home Assistant.
 
-| Press | Normally | While the alarm rings |
-| --- | --- | --- |
-| Play pad, or the board's UP button | Pause or resume, or start the playlist | Dismiss (music keeps playing) |
-| Next pad, or the board's DOWN button | Next track | Snooze 9 minutes |
-| Any other pad | Its own job | Snooze 9 minutes |
+LunzPi makes no sound of its own, so if Home Assistant or the speaker is offline the alarm only flashes.
+The time is lost if the board loses power, and it needs Wi-Fi to get it back.
 
-Set the alarm time, weekdays-only and night mode hours from Home Assistant.
+## The panel
 
-The alarm starts the playlist, and the buzzer joins after 2 minutes if nobody responds. If Home Assistant is
-offline, the buzzer sounds straight away. The time is lost if the board loses power, and it needs Wi-Fi to get it back.
+The original Raspberry Pi driver ran this panel with 16 rows, plain 1/8 scan (three address lines), the usual
+R1/G1/B1 and R2/G2/B2 halves, and no startup commands for the LED chips. ESPHome's defaults match that.
+
+If the picture is wrong, change one of these [hub75 options](https://esphome.io/components/display/hub75/) under `display` in `lunzpi.yaml`:
+
+| Looks like | Try |
+| --- | --- |
+| Red, green or blue swapped | Swap the matching pins in your board file |
+| Ghosting, or shifted by one column | `clock_phase`, or a lower `clock_speed` |
+| Blank or random pixels | Another `shift_driver`, after checking power and the cable |
 
 ## Changing the clock face
 

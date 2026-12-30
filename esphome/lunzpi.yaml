@@ -1,4 +1,4 @@
-# LunzPi on an Adafruit Matrix Portal S3. Setup steps are in README.md.
+# LunzPi on an ESP32-S3 matrix controller. Setup steps are in README.md.
 
 substitutions:
   # Change these to match your Home Assistant.
@@ -9,20 +9,18 @@ substitutions:
 
   alarm_volume: "0.4"        # speaker volume when the alarm starts, 0-1
   snooze_time: 9min
-  buzzer_delay: 2min         # how long music plays before the buzzer joins in
   day_brightness: "128"      # 0-255
   night_brightness: "20"
+
+# The controller board. Pick one file from boards/.
+packages:
+  board: !include boards/waveshare-esp32-s3-rgb-matrix.yaml
 
 esphome:
   name: lunzpi
   friendly_name: LunzPi
   includes:
     - lunzpi_face.h
-
-esp32:
-  board: adafruit_matrixportal_esp32s3
-  framework:
-    type: esp-idf
 
 logger:
 
@@ -124,38 +122,31 @@ datetime:
 # ------------------------------------------------------------------- alarm
 
 script:
+  # Starts the playlist and flashes the time until dismissed, for up to 30 minutes.
   - id: alarm_ring
     mode: restart
     then:
       - script.stop: alarm_snooze
       - globals.set: {id: ringing, value: "true"}
       - globals.set: {id: snoozing, value: "false"}
-      - if:
-          condition:
-            api.connected:
-              state_subscription_only: true
-          then:
-            - homeassistant.action:
-                action: media_player.volume_set
-                data:
-                  entity_id: ${media_player}
-                  volume_level: ${alarm_volume}
-            - script.execute: play_playlist
-            - delay: ${buzzer_delay}
-      # Reached after buzzer_delay, or at once when Home Assistant is offline.
-      # Gives up after about 30 minutes.
-      - repeat:
-          count: 900
-          then:
-            - rtttl.play: "alarm:d=16,o=6,b=180:c,p,c,p,c"
-            - delay: 2s
+      - homeassistant.action:
+          action: media_player.volume_set
+          data:
+            entity_id: ${media_player}
+            volume_level: ${alarm_volume}
+      - homeassistant.action:
+          action: media_player.play_media
+          data:
+            entity_id: ${media_player}
+            media_content_type: playlist
+            media_content_id: ${playlist}
+      - delay: 30min
       - globals.set: {id: ringing, value: "false"}
 
   - id: alarm_snooze
     mode: restart
     then:
       - script.stop: alarm_ring
-      - rtttl.stop:
       - globals.set: {id: ringing, value: "false"}
       - globals.set: {id: snoozing, value: "true"}
       - homeassistant.action:
@@ -165,129 +156,32 @@ script:
       - delay: ${snooze_time}
       - script.execute: alarm_ring
 
-  # Stops the alarm and buzzer. Music that is already playing carries on.
+  # Stops the flashing. Music that is already playing carries on.
   - id: alarm_dismiss
     then:
       - script.stop: alarm_ring
       - script.stop: alarm_snooze
-      - rtttl.stop:
       - globals.set: {id: ringing, value: "false"}
       - globals.set: {id: snoozing, value: "false"}
 
-  - id: play_playlist
-    then:
-      - homeassistant.action:
-          action: media_player.play_media
-          data:
-            entity_id: ${media_player}
-            media_content_type: playlist
-            media_content_id: ${playlist}
-
-  # Play pad: dismiss the alarm, else pause/resume, else start the playlist.
-  - id: play_pressed
-    then:
-      - if:
-          condition:
-            lambda: return id(ringing) || id(snoozing);
-          then:
-            - script.execute: alarm_dismiss
-          else:
-            - if:
-                condition:
-                  lambda: |-
-                    return id(player_state).state == "playing" || id(player_state).state == "paused";
-                then:
-                  - homeassistant.action:
-                      action: media_player.media_play_pause
-                      data:
-                        entity_id: ${media_player}
-                else:
-                  - script.execute: play_playlist
-
-  # Every other pad snoozes while the alarm rings, else does its own job.
-  - id: pad_pressed
-    parameters:
-      action: string
-    then:
+# Press these from a Home Assistant dashboard, voice assistant or remote.
+button:
+  - platform: template
+    name: Snooze alarm
+    icon: mdi:alarm-snooze
+    on_press:
       - if:
           condition:
             lambda: return id(ringing);
           then:
             - script.execute: alarm_snooze
-          else:
-            - homeassistant.action:
-                action: !lambda return action;
-                data:
-                  entity_id: ${media_player}
+  - platform: template
+    name: Dismiss alarm
+    icon: mdi:alarm-off
+    on_press:
+      - script.execute: alarm_dismiss
 
-# Passive buzzer between A2 (GPIO9) and GND.
-output:
-  - platform: ledc
-    id: buzzer_output
-    pin: GPIO9
-
-rtttl:
-  id: buzzer
-  output: buzzer_output
-
-# -------------------------------------------------------- pads and buttons
-
-i2c:
-  sda: GPIO16   # STEMMA QT connector
-  scl: GPIO17
-
-mcp23017:
-  - id: pads
-    address: 0x20
-
-# Same MCP23017 pin numbers as 5pad_MCP.py.
 binary_sensor:
-  - platform: gpio
-    name: Pad previous
-    pin: {mcp23xxx: pads, number: 7, mode: {input: true, pullup: true}, inverted: true}
-    filters: [delayed_on: 20ms]
-    on_press:
-      - script.execute: {id: pad_pressed, action: media_player.media_previous_track}
-  - platform: gpio
-    name: Pad next
-    pin: {mcp23xxx: pads, number: 6, mode: {input: true, pullup: true}, inverted: true}
-    filters: [delayed_on: 20ms]
-    on_press:
-      - script.execute: {id: pad_pressed, action: media_player.media_next_track}
-  - platform: gpio
-    name: Pad play
-    pin: {mcp23xxx: pads, number: 5, mode: {input: true, pullup: true}, inverted: true}
-    filters: [delayed_on: 20ms]
-    on_press:
-      - script.execute: play_pressed
-  - platform: gpio
-    name: Pad volume down
-    pin: {mcp23xxx: pads, number: 4, mode: {input: true, pullup: true}, inverted: true}
-    filters: [delayed_on: 20ms]
-    on_press:
-      - script.execute: {id: pad_pressed, action: media_player.volume_down}
-  - platform: gpio
-    name: Pad volume up
-    pin: {mcp23xxx: pads, number: 3, mode: {input: true, pullup: true}, inverted: true}
-    filters: [delayed_on: 20ms]
-    on_press:
-      - script.execute: {id: pad_pressed, action: media_player.volume_up}
-
-  # The board's own buttons work before the pads are wired:
-  # UP = play or dismiss, DOWN = next track or snooze.
-  - platform: gpio
-    name: Button up
-    pin: {number: GPIO6, mode: {input: true, pullup: true}, inverted: true}
-    filters: [delayed_on: 20ms]
-    on_press:
-      - script.execute: play_pressed
-  - platform: gpio
-    name: Button down
-    pin: {number: GPIO7, mode: {input: true, pullup: true}, inverted: true}
-    filters: [delayed_on: 20ms]
-    on_press:
-      - script.execute: {id: pad_pressed, action: media_player.media_next_track}
-
   - platform: template
     name: Alarm ringing
     icon: mdi:alarm-light
@@ -334,7 +228,7 @@ font:
 display:
   - platform: hub75
     id: matrix
-    board: adafruit-matrix-portal-s3
+    # The original driver shows this is a plain 1/8 scan panel, which is the default.
     panel_width: 32
     panel_height: 16
     brightness: ${day_brightness}
