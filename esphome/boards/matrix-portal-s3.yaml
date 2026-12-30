@@ -1,0 +1,10 @@
+# Adafruit Matrix Portal S3
+
+esp32:
+  board: adafruit_matrixportal_esp32s3
+  framework:
+    type: esp-idf
+
+display:
+  - id: !extend matrix
+    board: adafruit-matrix-portal-s3

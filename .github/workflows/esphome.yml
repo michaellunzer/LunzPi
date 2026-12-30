@@ -1,0 +1,29 @@
+name: ESPHome
+
+on:
+  push:
+    paths: ["esphome/**", ".github/workflows/esphome.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  compile:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        board: [waveshare-esp32-s3-rgb-matrix, seengreat-rgb-matrix-hub75-s3, matrix-portal-s3]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: pip install esphome==2026.12.3
+      - name: Fill in throwaway secrets
+        run: |
+          sed "s|^lunzpi_api_key:.*|lunzpi_api_key: \"$(openssl rand -base64 32)\"|" \
+            esphome/secrets.example.yaml > esphome/secrets.yaml
+      - name: Select board
+        run: sed -i "s|boards/.*\.yaml$|boards/${{ matrix.board }}.yaml|" esphome/lunzpi.yaml
+      - run: esphome compile esphome/lunzpi.yaml
